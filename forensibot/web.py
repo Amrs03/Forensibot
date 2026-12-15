@@ -31,6 +31,9 @@ def _lock(run_id: str) -> threading.Lock:
     return _locks.setdefault(run_id, threading.Lock())
 
 
+_accepted: set = set()   # run ids handed to a worker; the worker may not have written anything yet
+
+
 def _bg(fn, *a) -> None:
     threading.Thread(target=fn, args=a, daemon=True).start()
 
@@ -97,6 +100,7 @@ async def create_run(files: List[UploadFile] = File(default=[]), goal: str = For
         "reviewer_email": reviewer_email.strip() or "reviewer@example.org",
         "authorization": {"authorized": ok, "reference": authorization_ref if ok else None,
                           "authorized_by": "web-form" if ok else None, "expires_at": "2099-01-01T00:00:00Z"}}), encoding="utf-8")
+    _accepted.add(run_id)
     _bg(_start_worker, folder, goal.strip() or None, run_id)
     return {"run_id": run_id}
 
@@ -111,6 +115,7 @@ def run_sample(name: str, x_access_code: Optional[str] = Header(default=None)):
     run_id = agent.store.new_run_id()
     folder = settings.output_dir / "uploads" / run_id
     shutil.copytree(src, folder)
+    _accepted.add(run_id)
     _bg(_start_worker, folder, None, run_id)
     return {"run_id": run_id}
 
@@ -119,7 +124,7 @@ def _view(run_id: str) -> Dict[str, Any]:
     rec = agent.store.load_run(run_id)
     audit = agent.store.audit(run_id)
     if not rec:
-        if audit:
+        if audit or run_id in _accepted:
             return {"run_id": run_id, "status": "starting", "audit": audit, "files": []}
         raise HTTPException(404, "Unknown run.")
     st = rec["state"]
