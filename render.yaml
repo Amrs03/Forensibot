@@ -1,0 +1,21 @@
+# Render.com blueprint: builds the Dockerfile and serves the web page.
+# Set ANTHROPIC_API_KEY and FORENSIBOT_ACCESS_CODE in the Render dashboard (they are never stored in this repo).
+services:
+  - type: web
+    name: forensibot
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: FORENSIBOT_ACCESS_CODE
+        sync: false
+      - key: FORENSIBOT_DAILY_RUN_CAP
+        value: "30"
+      - key: FORENSIBOT_OUTPUT_DIR
+        value: /data
+    disk:
+      name: forensibot-data
+      mountPath: /data
+      sizeGB: 1

@@ -78,7 +78,7 @@ Upload any PNG/JPG/TIFF/BMP/WebP files on the page (or `python -m forensibot run
 | Quality score computed from pixels (ridge coverage, ridge-frequency energy, orientation coherence, contrast, sharpness) | The 60 / 30 queue thresholds and the metadata checks are working assumptions to be confirmed by examiners |
 | Files copied into queue folders, PDF written, email sent over SMTP or written as `.eml` | No real fingerprint data: all sample images are synthetic. Accuracy on real latent prints is unknown |
 | SQLite audit log; paused runs survive a server restart | Single-machine SQLite; no user accounts; no scene-robot / capture-device integration |
-| Policy layer in plain Python: bands, retry limits, wording rules, finalize rules | No hosted link is deployed from this repo (a Dockerfile is provided) |
+| Policy layer in plain Python: bands, retry limits, wording rules, finalize rules | No hosted link is deployed from this repo (Dockerfile, `render.yaml` and `docs/DEPLOY.md` are provided) |
 
 ## Layout
 ```
