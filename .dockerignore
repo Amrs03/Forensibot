@@ -1,0 +1,8 @@
+.git
+.venv
+out
+.env
+team_notes
+extras
+tests
+__pycache__

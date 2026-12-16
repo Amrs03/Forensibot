@@ -1,1 +1,8 @@
 .DS_Store
+.env
+.venv/
+out/
+__pycache__/
+*.pyc
+.pytest_cache/
+team_notes/

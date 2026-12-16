@@ -1,0 +1,13 @@
+{
+  "case_id": "MISSING-AUTHORIZATION",
+  "incident_type": "theft",
+  "submitted_by": "officer-17",
+  "reviewer_email": "reviewer@example.org",
+  "authorization": {
+    "authorized": false,
+    "reference": null,
+    "authorized_by": null,
+    "expires_at": "2030-01-01T00:00:00Z"
+  },
+  "goal": "Triage these scene photos by image quality and prepare the case report for approval."
+}

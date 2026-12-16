@@ -1,0 +1,13 @@
+{
+  "case_id": "MIXED-CASE",
+  "incident_type": "theft",
+  "submitted_by": "officer-17",
+  "reviewer_email": "reviewer@example.org",
+  "authorization": {
+    "authorized": true,
+    "reference": "AUTH-2026-0412",
+    "authorized_by": "supervisor-3",
+    "expires_at": "2030-01-01T00:00:00Z"
+  },
+  "goal": "Triage these scene photos by image quality and prepare the case report for approval."
+}

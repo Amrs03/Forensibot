@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ForensiBot: fingerprint image-quality triage</title>
+<style>
+  :root { --ink:#1b2430; --mute:#5d6b7a; --line:#d9e0e8; --bg:#f6f8fb; --blue:#2563eb; --ok:#15803d; --warn:#b45309; --bad:#b91c1c; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 -apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:14px 24px; display:flex; gap:16px; align-items:baseline; flex-wrap:wrap; }
+  h1 { margin:0; font-size:20px; } .sub { color:var(--mute); }
+  main { max-width:1100px; margin:0 auto; padding:20px 24px 60px; display:grid; gap:18px; }
+  section { background:#fff; border:1px solid var(--line); border-radius:8px; padding:16px 18px; }
+  h2 { margin:0 0 10px; font-size:15px; }
+  .banner { padding:8px 12px; border-radius:6px; font-size:13px; }
+  .banner.ok { background:#e8f5ec; color:var(--ok); } .banner.bad { background:#fdecec; color:var(--bad); }
+  label { display:block; margin:8px 0 3px; font-weight:600; font-size:13px; }
+  input[type=text], input[type=email], input[type=password], textarea { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  textarea { min-height:56px; }
+  button { font:inherit; padding:8px 14px; border-radius:6px; border:1px solid var(--blue); background:var(--blue); color:#fff; cursor:pointer; }
+  button.ghost { background:#fff; color:var(--blue); } button.good { background:var(--ok); border-color:var(--ok); } button.bad { background:var(--bad); border-color:var(--bad); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:10px; }
+  table { width:100%; border-collapse:collapse; } th,td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:middle; font-size:13px; }
+  th { color:var(--mute); font-weight:600; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:12px; background:#eef2f7; }
+  .q-specialist_review { background:#dbeafe; } .q-manual_review { background:#fef3c7; } .q-recapture { background:#fee2e2; }
+  .ev-POLICY_DENIED td { background:#fff4f4; } .ev-APPROVAL_REQUESTED td, .ev-APPROVAL_GRANTED td, .ev-APPROVAL_REJECTED td, .ev-CASE_FINALIZED td { background:#f0f7ff; font-weight:600; }
+  .reason { color:var(--bad); font-weight:600; }
+  img.th { width:54px; height:54px; object-fit:contain; background:#eee; border-radius:4px; }
+  #gate { border:2px solid var(--blue); } iframe { width:100%; height:420px; border:1px solid var(--line); border-radius:6px; }
+  .mute { color:var(--mute); } .hidden { display:none; } code { background:#eef2f7; padding:1px 5px; border-radius:4px; }
+  .scroll { max-height:340px; overflow:auto; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ForensiBot</h1>
+  <span class="sub">Image-quality triage for latent fingerprint photos. It never identifies a person, compares prints or declares a match.</span>
+</header>
+<main>
+  <div id="banner" class="banner">Checking server…</div>
+
+  <section id="start">
+    <h2>1. Give the agent a case</h2>
+    <label for="files">Images (PNG, JPG, TIFF, BMP, WebP)</label>
+    <input id="files" type="file" multiple accept="image/*,.png,.jpg,.jpeg,.tif,.tiff,.bmp,.webp">
+    <label for="goal">Goal (free text; optional)</label>
+    <textarea id="goal" placeholder="e.g. Triage these scene photos by image quality and prepare the case report for approval."></textarea>
+    <div class="row">
+      <div style="flex:1;min-width:220px"><label for="email">Reviewer email (report goes here)</label><input id="email" type="email" value="reviewer@example.org"></div>
+      <div style="min-width:160px"><label for="code">Access code (if required)</label><input id="code" type="password"></div>
+      <label style="margin-top:22px;font-weight:400"><input id="auth" type="checkbox" checked> Processing is authorized</label>
+    </div>
+    <div class="row">
+      <button id="go">Start the agent on my images</button>
+      <span class="mute">or run a bundled synthetic case:</span>
+      <span id="samples"></span>
+    </div>
+    <p class="mute" style="margin-bottom:0">Images are processed on this server and kept under <code>out/</code> for the audit trail. Use synthetic or permitted images only.</p>
+  </section>
+
+  <section id="runbox" class="hidden">
+    <h2>2. The agent at work <span id="status" class="pill"></span> <span id="meta" class="mute"></span></h2>
+    <div id="plan" class="mute"></div>
+    <div class="scroll" style="margin-top:8px"><table id="audit"><thead><tr><th>#</th><th>Who</th><th>Event</th><th>File</th><th>Reason</th><th>What</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section id="filesbox" class="hidden">
+    <h2>Files and queues</h2>
+    <p class="mute" style="margin-top:0">The queue is computed by the policy engine from the score (60 and above: specialist, below 30: re-capture, otherwise manual). The model does not choose it.</p>
+    <table id="files-t"><thead><tr><th></th><th>File</th><th>Score(s)</th><th>Outcome</th><th>Note</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="gate" class="hidden">
+    <h2>3. Human approval needed: the agent is paused</h2>
+    <p id="gate-summary"></p>
+    <iframe id="pdf" title="Report preview"></iframe>
+    <label for="note">Note to the agent (used if you reject)</label>
+    <input id="note" type="text" placeholder="e.g. State how many files need to be photographed again.">
+    <div class="row"><button class="good" id="approve">Approve</button><button class="bad" id="reject">Reject with note</button><a id="pdflink" target="_blank">Open the PDF</a></div>
+  </section>
+
+  <section id="done" class="hidden">
+    <h2>Result</h2>
+    <div id="done-body"></div>
+  </section>
+</main>
+<script>
+let runId = null, timer = null;
+const $ = id => document.getElementById(id);
+const hdr = () => $('code').value ? {'X-Access-Code': $('code').value} : {};
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+async function init() {
+  try {
+    const h = await (await fetch('/api/health')).json();
+    const b = $('banner');
+    if (h.live_model_ready) { b.className = 'banner ok'; b.textContent = 'AGENT: live language model ' + h.model + ' · policy layer on · email: ' + h.email; }
+    else { b.className = 'banner bad'; b.textContent = 'No ANTHROPIC_API_KEY on the server: the live agent cannot run. Put the key in .env and restart.'; }
+    $('samples').innerHTML = h.samples.map(s => `<button class="ghost" data-s="${esc(s)}">${esc(s)}</button>`).join(' ');
+    document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => startSample(b.dataset.s));
+  } catch (e) { $('banner').className = 'banner bad'; $('banner').textContent = 'Server not reachable.'; }
+}
+
+async function startRun(req) {
+  const r = await req;
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.detail || ('Error ' + r.status)); return; }
+  runId = j.run_id;
+  ['runbox'].forEach(i => $(i).classList.remove('hidden'));
+  ['gate', 'done', 'filesbox'].forEach(i => $(i).classList.add('hidden'));
+  $('audit').tBodies[0].innerHTML = '';
+  clearInterval(timer); timer = setInterval(poll, 1000); poll();
+}
+$('go').onclick = () => {
+  const fs = $('files').files;
+  if (!fs.length) { alert('Choose at least one image, or run a bundled case.'); return; }
+  const fd = new FormData();
+  for (const f of fs) fd.append('files', f);
+  fd.append('goal', $('goal').value); fd.append('reviewer_email', $('email').value);
+  fd.append('authorized', $('auth').checked ? 'true' : 'false');
+  startRun(fetch('/api/runs', {method: 'POST', body: fd, headers: hdr()}));
+};
+const startSample = s => startRun(fetch('/api/runs/sample/' + encodeURIComponent(s), {method: 'POST', headers: hdr()}));
+
+async function poll() {
+  if (!runId) return;
+  const r = await fetch('/api/runs/' + runId, {headers: hdr()});
+  if (!r.ok) return;
+  const v = await r.json();
+  $('status').textContent = v.status.replace(/_/g, ' ');
+  $('meta').textContent = v.model ? (v.model + ' · ' + v.model_calls + ' model call(s) · ' + (v.usage.input_tokens + v.usage.output_tokens) + ' tokens') : '';
+  $('plan').innerHTML = v.plan && v.plan.length ? '<b>Plan the agent wrote:</b> ' + v.plan.map(esc).join(' → ') : '';
+  $('audit').tBodies[0].innerHTML = v.audit.map(e => `<tr class="ev-${e.event}"><td>${e.seq}</td><td>${esc(e.actor)}</td><td>${esc(e.event)}</td><td>${esc(e.file_id || '')}</td><td class="reason">${esc(e.reason || '')}</td><td>${esc((e.message || '').slice(0, 200))}</td></tr>`).join('');
+  const box = $('audit').parentElement; box.scrollTop = box.scrollHeight;
+  if (v.files.length) {
+    $('filesbox').classList.remove('hidden');
+    $('files-t').tBodies[0].innerHTML = v.files.map(f => `<tr><td>${f.readable ? `<img class="th" src="/api/runs/${runId}/files/${f.file_id}/thumb${$('code').value ? '?code=' + encodeURIComponent($('code').value) : ''}">` : ''}</td><td>${esc(f.name)}</td><td>${f.scores.length ? f.scores.map(x => Math.round(x)).join(' → ') : '-'}</td><td><span class="pill ${f.queue ? 'q-' + f.queue : ''}">${esc((f.queue || f.disposition).replace(/_/g, ' '))}</span></td><td>${esc(f.note || '')}</td></tr>`).join('');
+  }
+  const gate = $('gate');
+  if (v.status === 'awaiting_approval' && v.pending_approval) {
+    gate.classList.remove('hidden');
+    $('gate-summary').innerHTML = '<b>Report v' + v.pending_approval.report_version + '.</b> ' + esc(v.pending_approval.summary);
+    const url = '/api/runs/' + runId + '/report' + ($('code').value ? '?code=' + encodeURIComponent($('code').value) : '');
+    if ($('pdf').dataset.v !== String(v.pending_approval.report_version)) { $('pdf').src = url; $('pdf').dataset.v = v.pending_approval.report_version; }
+    $('pdflink').href = url;
+    $('approve').disabled = $('reject').disabled = false;
+  } else gate.classList.add('hidden');
+  if (['completed', 'escalated', 'needs_information', 'failed', 'stopped'].includes(v.status)) {
+    clearInterval(timer);
+    $('done').classList.remove('hidden');
+    let h = '';
+    if (v.status === 'completed') h += '<p><b>Approved by a human.</b> ' + esc(v.final_message || '') + '</p>';
+    if (v.status === 'escalated') h += '<p><b>Rejected too often: handed to a person.</b> The agent stopped.</p>';
+    if (v.status === 'needs_information') h += '<p><b>Waiting for information.</b> The agent touched no file; it asked for the missing authorization.</p>';
+    if (v.status === 'failed' || v.status === 'stopped') h += '<p><b>The run stopped:</b> ' + esc(v.error || v.final_message || '') + '</p>';
+    if (v.report) h += '<p><a target="_blank" href="/api/runs/' + runId + '/report' + ($('code').value ? '?code=' + encodeURIComponent($('code').value) : '') + '">Download the PDF report (v' + v.report.version + ')</a></p>';
+    h += '<p><b>Emails:</b></p><ul>' + v.notifications.map(n => '<li>' + esc(n.kind) + ' → ' + esc(n.to) + ': ' + esc(n.note) + '</li>').join('') + '</ul>';
+    h += '<p class="mute">Everything above is also in <code>out/forensibot.db</code> (table <code>audit</code>), <code>out/outbox/</code> and <code>out/cases/' + esc(runId) + '/</code>.</p>';
+    $('done-body').innerHTML = h;
+  }
+}
+async function decide(kind) {
+  $('approve').disabled = $('reject').disabled = true;
+  const r = await fetch('/api/runs/' + runId + '/decision', {method: 'POST', headers: {'Content-Type': 'application/json', ...hdr()},
+    body: JSON.stringify({decision: kind, note: $('note').value, reviewer: 'web-reviewer'})});
+  if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.detail || 'Error'); }
+  $('note').value = ''; clearInterval(timer); timer = setInterval(poll, 1000);
+}
+$('approve').onclick = () => decide('approve');
+$('reject').onclick = () => { if (!$('note').value.trim() && !confirm('Reject without a note?')) return; decide('reject'); };
+init();
+</script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+Synthetic consistency check, 40 images per class. NOT accuracy on real prints.
+
+class                                          agree score range  queues (specialist/manual/recapture)
+clear print (blur 0.6-1.2, noise 3-12)         40/40    82-97     40 / 0 / 0
+heavily blurred (blur 3.5-6)                   40/40     0-3      0 / 0 / 40
+heavy noise (sd 60-90)                         40/40     0-2      0 / 0 / 40
+blank surface                                  40/40     0-0      0 / 0 / 40
+not a print: text document                     40/40     0-8      0 / 0 / 40
+not a print: smooth photo                      40/40     0-0      0 / 0 / 40
+borderline (blur 2.0-2.3)                        n/a    16-62     1 / 25 / 14
+
+Agreement with the intended queue on the clear classes: 240/240 (100%)
+Throughput: 141.6 images/second on this machine (scoring only, 400x400 px).
