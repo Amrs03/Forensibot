@@ -1,5 +1,7 @@
 # ForensiBot
 
+> **Status:** code, tests and documents are finished. What is left (Windows check, live run with a key, screen recording, submission admin) is in [`TODO.md`](TODO.md).
+
 An AI agent that triages the **image quality** of latent fingerprint photos from theft scenes and documents each case. A live language model (Claude) plans the work and calls real tools; deterministic policy code checks every step; a **human reviewer must approve** before anything is final.
 
 **What it never does:** identify a person, compare prints, search databases or declare a match. There is no matching tool, and the policy layer blocks and logs any such wording (and any goal that asks for it).
@@ -78,7 +80,7 @@ Upload any PNG/JPG/TIFF/BMP/WebP files on the page (or `python -m forensibot run
 | Quality score computed from pixels (ridge coverage, ridge-frequency energy, orientation coherence, contrast, sharpness) | The 60 / 30 queue thresholds and the metadata checks are working assumptions to be confirmed by examiners |
 | Files copied into queue folders, PDF written, email sent over SMTP or written as `.eml` | No real fingerprint data: all sample images are synthetic. Accuracy on real latent prints is unknown |
 | SQLite audit log; paused runs survive a server restart | Single-machine SQLite; no user accounts; no scene-robot / capture-device integration |
-| Policy layer in plain Python: bands, retry limits, wording rules, finalize rules | No hosted link is deployed from this repo (Dockerfile, `render.yaml` and `docs/DEPLOY.md` are provided) |
+| Policy layer in plain Python: bands, retry limits, wording rules, finalize rules | Runs as a local package on one machine (a Dockerfile is also provided); there is no hosted instance |
 
 ## Layout
 ```

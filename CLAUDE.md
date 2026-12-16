@@ -2,6 +2,10 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Start here: pick-up instructions
+
+The code, tests and documents are finished; the remaining work is listed in **`TODO.md`**. At the start of every session, read `TODO.md`, check the OS and whether `.env` has an API key (`python -m forensibot doctor`; on Windows use `.venv\Scripts\python`), then tell the user in plain steps the next unchecked item they can do, and offer to fix any error they paste. Do not mark items done or quote live-model results unless it was actually observed. A hosted link is **not** part of the plan; the submission is a local package.
+
 ## What this is
 
 ForensiBot is a RoboCraft Phase 2 submission: an AI agent that triages the **image quality** of latent fingerprint photos and documents each case. The competition's "working model" rules drive the design: the agent must plan with a live model at run time, call real tools (no scripted results), produce an effect outside the chat, and **stop for a human approval**. Fake tools returning fixed results, or a real key in the code, are disqualifying.
