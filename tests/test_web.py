@@ -102,7 +102,7 @@ def test_no_api_key_gives_a_clear_503(client):
     c, web = client
     web.settings.api_key = ""
     r = c.post("/api/runs/sample/clean_case")
-    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"]
+    assert r.status_code == 503 and "ANTHROPIC_API_KEY" in r.json()["detail"] and "0788802171" in r.json()["detail"]
 
 
 def test_access_code_enforced(client):

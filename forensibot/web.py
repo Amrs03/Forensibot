@@ -13,7 +13,7 @@ from pydantic import BaseModel
 
 from . import imaging
 from .agent import Agent, ConfigurationError
-from .config import ROOT, Settings
+from .config import KEY_HELP, ROOT, Settings
 
 settings = Settings.load()
 agent = Agent(settings)
@@ -45,14 +45,14 @@ def _start_worker(case_dir: Path, goal: Optional[str], run_id: str) -> None:
 def _check_ready() -> None:
     if not settings.api_key:
         raise HTTPException(503, "The server has no ANTHROPIC_API_KEY, so the live agent cannot run. "
-                                 "Set it in .env and restart (see README).")
+                                 "Set it in .env and restart (see README). " + KEY_HELP)
     if agent.store.runs_today() >= settings.daily_run_cap:
         raise HTTPException(429, "Daily run limit reached (%d)." % settings.daily_run_cap)
 
 
 @app.get("/api/health")
 def health():
-    return {"ok": True, "model": settings.model, "live_model_ready": bool(settings.api_key),
+    return {"ok": True, "model": settings.model, "live_model_ready": bool(settings.api_key), "key_help": KEY_HELP,
             "email": "smtp" if settings.smtp_host else "outbox-only (not sent)",
             "access_code_required": bool(settings.access_code),
             "samples": sorted(p.name for p in SAMPLES.iterdir() if p.is_dir()) if SAMPLES.exists() else []}

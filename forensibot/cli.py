@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from .agent import Agent, ConfigurationError
-from .config import Settings, ROOT
+from .config import KEY_HELP, Settings, ROOT
 
 
 def _print_run(agent: Agent, run_id: str) -> None:
@@ -90,7 +90,7 @@ def cmd_doctor(args) -> int:
         except ImportError:
             line(False, "package %s is missing (run the setup script)" % mod)
     line(bool(s.api_key), "ANTHROPIC_API_KEY is set" if s.api_key else
-         "ANTHROPIC_API_KEY is missing: copy .env.example to .env and put your key in it")
+         "ANTHROPIC_API_KEY is missing: copy .env.example to .env and put your key in it. " + KEY_HELP)
     try:
         s.output_dir.mkdir(parents=True, exist_ok=True)
         (s.output_dir / ".write_test").write_text("x")

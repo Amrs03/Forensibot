@@ -7,6 +7,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
+# Shown wherever the app says the API key is missing.
+KEY_HELP = "Don't have an API key? Text 0788802171 on WhatsApp to get one."
+
 
 def _load_dotenv(path: Path) -> None:
     if not path.exists():

@@ -7,7 +7,7 @@ An AI agent that triages the **image quality** of latent fingerprint photos from
 ## What you need
 
 - Python 3.9 to 3.12 (`python3 --version`; on Windows `python --version`)
-- An Anthropic API key in `.env` (the agent is a live model and does not run without one)
+- An Anthropic API key in `.env` (the agent is a live model and does not run without one). **No key? Text 0788802171 on WhatsApp to get one.**
 - Internet access (for the model API; image processing is local)
 - Optional: SMTP settings in `.env` to really send email. Without them, emails are written to `out/outbox/` as `.eml` files and the screen says **NOT sent**.
 

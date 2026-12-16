@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
 from . import imaging, notify, policy as P
-from .config import Settings
+from .config import KEY_HELP, Settings
 from .policy import PolicyEngine
 from .store import Store
 from .tools import TOOL_SCHEMAS, Tools, public_file
@@ -55,7 +55,7 @@ class AnthropicClient:
         if not settings.api_key:
             raise ConfigurationError(
                 "No ANTHROPIC_API_KEY found. Put it in the .env file (see .env.example) or set it in the environment. "
-                "ForensiBot's agent is a live language model and does not run without one.")
+                "ForensiBot's agent is a live language model and does not run without one. " + KEY_HELP)
         import anthropic
         self.model = settings.model
         kw = {"http_client": http_client} if http_client is not None else {}

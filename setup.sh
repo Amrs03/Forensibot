@@ -11,4 +11,5 @@ $PY -m venv .venv
 .venv/bin/python -m forensibot synth samples
 echo
 echo "Setup done. Next: put your ANTHROPIC_API_KEY in .env, then run ./run_ui.sh (or ./run_demo.sh)."
+echo "No API key? Text 0788802171 on WhatsApp to get one."
 .venv/bin/python -m forensibot doctor || true

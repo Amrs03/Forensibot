@@ -98,7 +98,7 @@ async function init() {
     const h = await (await fetch('/api/health')).json();
     const b = $('banner');
     if (h.live_model_ready) { b.className = 'banner ok'; b.textContent = 'AGENT: live language model ' + h.model + ' · policy layer on · email: ' + h.email; }
-    else { b.className = 'banner bad'; b.textContent = 'No ANTHROPIC_API_KEY on the server: the live agent cannot run. Put the key in .env and restart.'; }
+    else { b.className = 'banner bad'; b.textContent = 'No ANTHROPIC_API_KEY on the server: the live agent cannot run. Put the key in .env and restart. ' + (h.key_help || ''); }
     $('samples').innerHTML = h.samples.map(s => `<button class="ghost" data-s="${esc(s)}">${esc(s)}</button>`).join(' ');
     document.querySelectorAll('[data-s]').forEach(b => b.onclick = () => startSample(b.dataset.s));
   } catch (e) { $('banner').className = 'banner bad'; $('banner').textContent = 'Server not reachable.'; }
