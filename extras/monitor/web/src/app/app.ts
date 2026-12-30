@@ -17,6 +17,7 @@ interface SystemInfo {
   addresses: string[];
   wifi: string | null;
   source?: 'local' | 'postgres';
+  version?: { sha: string; short: string; subject: string; author: string; deployed_at: number; healthy: boolean } | null;
   server_time?: number;
 }
 
@@ -60,7 +61,17 @@ interface AuditRow {
   message: string | null;
 }
 
+interface Alert {
+  id: number;
+  ts: number;
+  level: 'info' | 'success' | 'warning' | 'error';
+  kind: string;
+  title: string;
+  message: string;
+}
+
 const MAX_AUDIT = 1000;
+const TOAST_MS = 15000;
 
 @Component({
   selector: 'app-root',
@@ -78,6 +89,18 @@ export class App implements OnInit, OnDestroy {
   protected readonly lastEventAt = signal<number | null>(null);
   protected readonly now = signal(Date.now());
   protected readonly loaded = signal(false);
+  protected readonly alerts = signal<Alert[]>([]);
+  protected readonly toasts = signal<Alert[]>([]);
+  protected readonly showAllAlerts = signal(false);
+  protected readonly notifyState = signal<NotificationPermission | 'unsupported'>(
+    typeof Notification !== 'undefined' && window.isSecureContext ? Notification.permission : 'unsupported',
+  );
+
+  /** Newest first; three unless expanded. */
+  protected readonly alertList = computed(() => {
+    const all = [...this.alerts()].reverse();
+    return this.showAllAlerts() ? all : all.slice(0, 3);
+  });
   private readonly systemAt = signal<number | null>(null);
 
   /** Seconds since the Pi itself last reported (not since we last heard from the server). */
@@ -142,11 +165,46 @@ export class App implements OnInit, OnDestroy {
       this.loaded.set(true);
       this.touch();
     });
+    es.addEventListener('alerts', (e) => {
+      this.onAlerts(JSON.parse((e as MessageEvent).data));
+      this.touch();
+    });
     es.addEventListener('audit', (e) => {
       const msg: { reset: boolean; rows: AuditRow[] } = JSON.parse((e as MessageEvent).data);
       this.audit.update((cur) => (msg.reset ? msg.rows : [...cur, ...msg.rows]).slice(-MAX_AUDIT));
       this.touch();
     });
+  }
+
+  private onAlerts(msg: { reset: boolean; rows: Alert[] }): void {
+    if (msg.reset) {
+      this.alerts.set(msg.rows);
+      return;
+    }
+    this.alerts.update((cur) => [...cur, ...msg.rows].slice(-100));
+    for (const a of msg.rows) {
+      this.toasts.update((t) => [...t, a]);
+      setTimeout(() => this.dismiss(a), TOAST_MS);
+      if (this.notifyState() === 'granted') {
+        try {
+          new Notification(`ForensiBot: ${a.title}`, { body: a.message, tag: `forensibot-${a.id}` });
+        } catch {
+          // some browsers only allow notifications from a service worker; the toast still shows
+        }
+      }
+    }
+  }
+
+  protected dismiss(a: Alert): void {
+    this.toasts.update((t) => t.filter((x) => x.id !== a.id));
+  }
+
+  protected toggleAlerts(): void {
+    this.showAllAlerts.update((v) => !v);
+  }
+
+  protected async enableNotifications(): Promise<void> {
+    this.notifyState.set(await Notification.requestPermission());
   }
 
   private touch(): void {

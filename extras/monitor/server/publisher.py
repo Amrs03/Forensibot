@@ -51,10 +51,24 @@ def push_audit(c: psycopg.Connection, last_id: int) -> int:
         last_id = rows[-1]["id"]
 
 
+def push_alerts(c: psycopg.Connection, last_id: int) -> int:
+    while True:
+        rows = m.local_alerts(last_id, 200)
+        if not rows:
+            return last_id
+        with c.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO monitor_alerts (id, ts, level, kind, title, message) VALUES (%s, %s, %s, %s, %s, %s) "
+                "ON CONFLICT (id) DO NOTHING",
+                [(r["id"], r["ts"], r["level"], r["kind"], r["title"], r["message"]) for r in rows])
+        last_id = rows[-1]["id"]
+
+
 def session() -> None:
     with psycopg.connect(m.PG_URL, autocommit=True, connect_timeout=15) as c:
         c.execute(m.PG_SCHEMA)
         last_id = c.execute("SELECT COALESCE(MAX(id), 0) FROM monitor_audit").fetchone()[0]
+        last_alert = c.execute("SELECT COALESCE(MAX(id), 0) FROM monitor_alerts").fetchone()[0]
         sig, next_system = None, 0.0
         print("publisher: connected, audit synced up to id %d" % last_id, flush=True)
         while True:
@@ -64,6 +78,10 @@ def session() -> None:
                 c.execute("TRUNCATE monitor_audit, monitor_runs")
                 last_id, sig = 0, None
             last_id = push_audit(c, last_id)
+            if m.local_alerts_max() < last_alert:
+                c.execute("TRUNCATE monitor_alerts")
+                last_alert = 0
+            last_alert = push_alerts(c, last_alert)
             new_sig = m.local_signature()
             if new_sig != sig:
                 push_runs(c)

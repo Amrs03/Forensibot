@@ -55,8 +55,12 @@ DB = Path(os.environ.get("MONITOR_DB") or os.environ.get("FORENSIBOT_OUTPUT_DIR"
 if DB.is_dir() or DB.suffix != ".db":
     DB = DB / "forensibot.db"
 STATIC = Path(os.environ.get("MONITOR_STATIC", str(HERE.parent / "web" / "dist" / "web" / "browser")))
-SERVICES = [s for s in os.environ.get("MONITOR_SERVICES", "forensibot,forensibot-publisher,forensibot-monitor").split(",") if s]
+SERVICES = [s for s in os.environ.get("MONITOR_SERVICES", "forensibot,forensibot-publisher,forensibot-monitor,forensibot-updater").split(",") if s]
 AUDIT_BACKLOG = 300
+STATE = Path(os.environ.get("MONITOR_STATE", str(HERE.parent / "state")))  # written on the Pi, not committed
+ALERTS_DB = STATE / "alerts.db"
+VERSION_FILE = STATE / "deployed.json"
+ALERT_BACKLOG = 50
 
 app = FastAPI(title="ForensiBot monitor")
 
@@ -156,6 +160,71 @@ def local_audit(after_id: int, limit: int = 500) -> List[Dict[str, Any]]:
         c.close()
 
 
+# ---------- alerts (written by updater.py on the Pi) ----------
+
+_ALERT_COLS = "id, ts, level, kind, title, message"
+
+
+def _alerts_db(create: bool = False) -> Optional[sqlite3.Connection]:
+    if not ALERTS_DB.exists():
+        if not create:
+            return None
+        STATE.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(str(ALERTS_DB), timeout=5)
+    c.row_factory = sqlite3.Row
+    if create:
+        c.execute("CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, "
+                  "level TEXT, kind TEXT, title TEXT, message TEXT)")
+    return c
+
+
+def add_alert(level: str, kind: str, title: str, message: str = "") -> None:
+    """level: info | success | warning | error."""
+    c = _alerts_db(create=True)
+    try:
+        c.execute("INSERT INTO alerts (ts, level, kind, title, message) VALUES (?, ?, ?, ?, ?)",
+                  (time.time(), level, kind, title, message))
+        c.commit()
+    finally:
+        c.close()
+
+
+def local_alerts(after_id: int, limit: int = 200) -> List[Dict[str, Any]]:
+    c = _alerts_db()
+    if c is None:
+        return []
+    try:
+        if after_id < 0:
+            rows = c.execute("SELECT %s FROM alerts ORDER BY id DESC LIMIT ?" % _ALERT_COLS, (ALERT_BACKLOG,)).fetchall()[::-1]
+        else:
+            rows = c.execute("SELECT %s FROM alerts WHERE id > ? ORDER BY id LIMIT ?" % _ALERT_COLS,
+                             (after_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+    except sqlite3.Error:
+        return []
+    finally:
+        c.close()
+
+
+def local_alerts_max() -> int:
+    c = _alerts_db()
+    if c is None:
+        return 0
+    try:
+        return c.execute("SELECT COALESCE(MAX(id), 0) FROM alerts").fetchone()[0]
+    except sqlite3.Error:
+        return 0
+    finally:
+        c.close()
+
+
+def deployed_version() -> Optional[Dict[str, Any]]:
+    try:
+        return json.loads(VERSION_FILE.read_text())
+    except (OSError, ValueError):
+        return None
+
+
 # ---------- system health ----------
 
 _cpu_prev: Optional[tuple] = None
@@ -220,6 +289,7 @@ def local_system() -> Dict[str, Any]:
     except (OSError, ValueError):
         out["uptime_s"] = None
     out["db_found"] = DB.exists()
+    out["version"] = deployed_version()
     out.update(_slow())
     return out
 
@@ -234,6 +304,8 @@ CREATE TABLE IF NOT EXISTS monitor_runs (
 CREATE TABLE IF NOT EXISTS monitor_audit (
   id BIGINT PRIMARY KEY, run_id TEXT, ts DOUBLE PRECISION, actor TEXT, event TEXT,
   file_id TEXT, reason TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS monitor_alerts (
+  id BIGINT PRIMARY KEY, ts DOUBLE PRECISION, level TEXT, kind TEXT, title TEXT, message TEXT);
 """
 _AUDIT_COLS = "id, run_id, ts, actor, event, file_id, reason, message"
 _pg_conn = None
@@ -283,6 +355,20 @@ def pg_audit(after_id: int, limit: int = 500) -> List[Dict[str, Any]]:
     return [dict(zip(keys, r)) for r in rows]
 
 
+def pg_alerts(after_id: int, limit: int = 200) -> List[Dict[str, Any]]:
+    if after_id < 0:
+        rows = pg_query("SELECT %s FROM monitor_alerts ORDER BY id DESC LIMIT %%s" % _ALERT_COLS, (ALERT_BACKLOG,))[::-1]
+    else:
+        rows = pg_query("SELECT %s FROM monitor_alerts WHERE id > %%s ORDER BY id LIMIT %%s" % _ALERT_COLS,
+                        (after_id, limit))
+    keys = _ALERT_COLS.split(", ")
+    return [dict(zip(keys, r)) for r in rows]
+
+
+def pg_alerts_max() -> int:
+    return pg_query("SELECT COALESCE(MAX(id), 0) FROM monitor_alerts")[0][0]
+
+
 def pg_system() -> Optional[Dict[str, Any]]:
     rows = pg_query("SELECT data FROM monitor_system ORDER BY updated_at DESC LIMIT 1")
     return rows[0][0] if rows else None
@@ -330,6 +416,14 @@ def audit_max_id() -> int:
     return _safe(pg_audit_max if SOURCE == "postgres" else local_audit_max, 1 << 62)
 
 
+def read_alerts(after_id: int) -> List[Dict[str, Any]]:
+    return _safe(pg_alerts if SOURCE == "postgres" else local_alerts, [], after_id)
+
+
+def alerts_max_id() -> int:
+    return _safe(pg_alerts_max if SOURCE == "postgres" else local_alerts_max, 1 << 62)
+
+
 def read_system() -> Optional[Dict[str, Any]]:
     s = _safe(pg_system if SOURCE == "postgres" else local_system, None)
     if s is not None:
@@ -348,7 +442,7 @@ def _sse(event: str, data: Any) -> str:
 
 @app.get("/api/snapshot")
 def snapshot():
-    return {"system": read_system(), "runs": read_runs(), "audit": read_audit(-1)}
+    return {"system": read_system(), "runs": read_runs(), "audit": read_audit(-1), "alerts": read_alerts(-1)}
 
 
 @app.get("/api/stream")
@@ -364,6 +458,9 @@ async def stream(request: Request):
             yield _sse("system", system)
         yield _sse("runs", await call(read_runs))
         yield _sse("audit", {"reset": True, "rows": backlog})
+        alerts = await call(read_alerts, -1)
+        last_alert = alerts[-1]["id"] if alerts else 0
+        yield _sse("alerts", {"reset": True, "rows": alerts})
         tick = 0
         while True:
             await asyncio.sleep(POLL_SECONDS)
@@ -374,6 +471,14 @@ async def stream(request: Request):
             if rows:
                 last_id = rows[-1]["id"]
                 yield _sse("audit", {"reset": False, "rows": rows})
+            alerts = await call(read_alerts, last_alert)
+            if alerts:
+                last_alert = alerts[-1]["id"]
+                yield _sse("alerts", {"reset": False, "rows": alerts})
+            elif tick % 30 == 0 and await call(alerts_max_id) < last_alert:  # the alert store was reset
+                alerts = await call(read_alerts, -1)
+                last_alert = alerts[-1]["id"] if alerts else 0
+                yield _sse("alerts", {"reset": True, "rows": alerts})
             new_sig = await call(runs_signature)
             if new_sig != sig and new_sig != "error":
                 # ForensiBot's database was reset (ids start again): reload the log from scratch

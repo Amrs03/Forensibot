@@ -7,6 +7,7 @@
         @if (s.wifi) { · Wi-Fi {{ s.wifi }} }
         @if (ipv4(s); as ips) { · {{ ips }} }
         @if (s.source === 'postgres') { · via cloud database }
+        @if (s.version; as v) { · version {{ v.short }} }
       } @else {
         {{ loaded() ? 'The Pi has not reported yet' : 'Loading…' }}
       }
@@ -75,6 +76,40 @@
     <p class="notice">ForensiBot's database was not found on the Pi, so there are no runs to show yet.</p>
   }
 }
+
+@if (alerts().length || notifyState() === 'default') {
+  <section class="panel alerts" aria-label="Alerts">
+    <div class="feed-head">
+      <h2>Alerts</h2>
+      <span class="alert-actions">
+        @if (notifyState() === 'default') {
+          <button type="button" class="link" (click)="enableNotifications()">Turn on desktop notifications</button>
+        }
+        @if (alerts().length > 3) {
+          <button type="button" class="link" (click)="toggleAlerts()">{{ showAllAlerts() ? 'Show fewer' : 'Show all ' + alerts().length }}</button>
+        }
+      </span>
+    </div>
+    @if (alerts().length === 0) { <p class="empty">No alerts yet. Updates pulled from GitHub appear here.</p> }
+    <ul>
+      @for (a of alertList(); track a.id) {
+        <li [attr.data-level]="a.level">
+          <time>{{ a.ts * 1000 | date: 'd MMM HH:mm' }}</time>
+          <span><strong>{{ a.title }}</strong> {{ a.message }}</span>
+        </li>
+      }
+    </ul>
+  </section>
+}
+
+<div class="toasts" role="status" aria-live="polite">
+  @for (a of toasts(); track a.id) {
+    <div class="toast" [attr.data-level]="a.level">
+      <div><strong>{{ a.title }}</strong><p>{{ a.message }}</p></div>
+      <button type="button" aria-label="Dismiss" (click)="dismiss(a)">×</button>
+    </div>
+  }
+</div>
 
 <main class="grid">
   <section class="panel runs">

@@ -1,0 +1,12 @@
+[Unit]
+Description=ForensiBot updater (installs each new commit on the GitHub branch and raises an alert)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Forensibot/extras/monitor
+ExecStart=%h/Forensibot/extras/monitor/.venv/bin/python server/updater.py
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
