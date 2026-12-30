@@ -1,0 +1,7 @@
+.env
+.venv/
+web/node_modules/
+web/dist/
+web/.angular/
+__pycache__/
+.shots/

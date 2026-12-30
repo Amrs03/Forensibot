@@ -1,0 +1,12 @@
+[Unit]
+Description=ForensiBot publisher (copies runs, audit log and Pi health to Postgres)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Forensibot/extras/monitor
+ExecStart=%h/Forensibot/extras/monitor/.venv/bin/python server/publisher.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

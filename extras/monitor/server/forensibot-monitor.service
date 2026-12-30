@@ -1,0 +1,13 @@
+[Unit]
+Description=ForensiBot live monitor (read-only dashboard, whole local network, port 8080)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/Forensibot/extras/monitor
+Environment=MONITOR_HOST=0.0.0.0
+ExecStart=%h/Forensibot/extras/monitor/.venv/bin/python server/monitor.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

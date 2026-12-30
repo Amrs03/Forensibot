@@ -1,0 +1,93 @@
+"""Runs on the Pi: copies ForensiBot's runs, audit log and the Pi's health into Postgres,
+so the dashboard can be watched from any machine. Reads ForensiBot's SQLite read-only.
+
+  python publisher.py          # needs MONITOR_PG_URL (environment or .env next to this file)
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+
+import psycopg
+from psycopg.types.json import Jsonb
+
+import monitor as m
+
+SYSTEM_EVERY = 5.0   # seconds between health updates
+LOOP_EVERY = 2.0     # seconds between checks for new runs / audit rows
+AUDIT_COLS = "id, run_id, ts, actor, event, file_id, reason, message"
+
+
+def push_system(c: psycopg.Connection) -> None:
+    s = m.local_system()
+    c.execute("INSERT INTO monitor_system (hostname, updated_at, data) VALUES (%s, now(), %s) "
+              "ON CONFLICT (hostname) DO UPDATE SET updated_at = now(), data = EXCLUDED.data",
+              (s["hostname"], Jsonb(s)))
+
+
+def push_runs(c: psycopg.Connection) -> None:
+    runs = m.local_runs(200)
+    with c.cursor() as cur:
+        cur.executemany(
+            "INSERT INTO monitor_runs (run_id, created_at, updated_at, data) VALUES (%s, %s, %s, %s) "
+            "ON CONFLICT (run_id) DO UPDATE SET updated_at = EXCLUDED.updated_at, data = EXCLUDED.data "
+            "WHERE monitor_runs.updated_at IS DISTINCT FROM EXCLUDED.updated_at",
+            [(r["run_id"], r["created_at"], r["updated_at"], Jsonb(r)) for r in runs])
+    ids = [r["run_id"] for r in runs]
+    c.execute("DELETE FROM monitor_runs WHERE NOT (run_id = ANY(%s))", (ids,))
+
+
+def push_audit(c: psycopg.Connection, last_id: int) -> int:
+    while True:
+        rows = m.local_audit(last_id, 500)
+        if not rows:
+            return last_id
+        with c.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO monitor_audit (%s) VALUES (%%s, %%s, %%s, %%s, %%s, %%s, %%s, %%s) "
+                "ON CONFLICT (id) DO NOTHING" % AUDIT_COLS,
+                [tuple(r[k] for k in AUDIT_COLS.split(", ")) for r in rows])
+        last_id = rows[-1]["id"]
+
+
+def session() -> None:
+    with psycopg.connect(m.PG_URL, autocommit=True, connect_timeout=15) as c:
+        c.execute(m.PG_SCHEMA)
+        last_id = c.execute("SELECT COALESCE(MAX(id), 0) FROM monitor_audit").fetchone()[0]
+        sig, next_system = None, 0.0
+        print("publisher: connected, audit synced up to id %d" % last_id, flush=True)
+        while True:
+            if m.local_audit_max() < last_id:
+                # ForensiBot's database was replaced: start the copy again
+                print("publisher: local database was reset, clearing the copy", flush=True)
+                c.execute("TRUNCATE monitor_audit, monitor_runs")
+                last_id, sig = 0, None
+            last_id = push_audit(c, last_id)
+            new_sig = m.local_signature()
+            if new_sig != sig:
+                push_runs(c)
+                sig = new_sig
+            if time.time() >= next_system:
+                push_system(c)
+                next_system = time.time() + SYSTEM_EVERY
+            time.sleep(LOOP_EVERY)
+
+
+def main() -> None:
+    if not m.PG_URL:
+        sys.exit("publisher: MONITOR_PG_URL is not set")
+    delay = 2
+    while True:
+        try:
+            session()
+        except (psycopg.Error, OSError) as exc:
+            print("publisher: %s; retrying in %ds" % (str(exc).strip().splitlines()[0] if str(exc).strip() else type(exc).__name__, delay), flush=True)
+            time.sleep(delay)
+            delay = min(delay * 2, 60)
+        else:
+            delay = 2
+
+
+if __name__ == "__main__":
+    main()

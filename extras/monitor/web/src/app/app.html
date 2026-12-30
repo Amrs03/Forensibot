@@ -1,0 +1,160 @@
+<header class="top">
+  <div>
+    <h1>ForensiBot monitor</h1>
+    <p class="sub">
+      @if (system(); as s) {
+        {{ s.hostname }}
+        @if (s.wifi) { · Wi-Fi {{ s.wifi }} }
+        @if (ipv4(s); as ips) { · {{ ips }} }
+        @if (s.source === 'postgres') { · via cloud database }
+      } @else {
+        {{ loaded() ? 'The Pi has not reported yet' : 'Loading…' }}
+      }
+    </p>
+  </div>
+  <div class="conn" [class]="conn()" [class.offline]="piOffline()">
+    <span class="dot"></span>
+    @switch (conn()) {
+      @case ('live') { {{ piOffline() ? 'Pi not reporting' : loaded() ? 'Live' : 'Connecting' }} }
+      @case ('connecting') { Reconnecting }
+      @default { Disconnected }
+    }
+    @if (staleSeconds(); as age) {
+      @if (age > 5) { <span class="age">last data {{ age }}s ago</span> }
+    }
+  </div>
+</header>
+
+@if (system(); as s) {
+  @if (piOffline()) {
+    <p class="notice bad">
+      The Pi last reported {{ ago(piAge()) }}. It may be switched off or off the network. The figures below are its last known state.
+    </p>
+  }
+  <section class="tiles" [class.stale]="piOffline()" aria-label="Pi health">
+    <div class="tile">
+      <span class="label">Temperature</span>
+      <span class="value" [class]="tempLevel(s.temp_c)">{{ s.temp_c ?? 'n/a' }}@if (s.temp_c !== null) {<small>°C</small>}</span>
+    </div>
+    <div class="tile">
+      <span class="label">CPU</span>
+      <span class="value">{{ s.cpu_percent ?? 0 | number: '1.0-0' }}<small>%</small></span>
+      <div class="bar"><i [style.width.%]="s.cpu_percent ?? 0"></i></div>
+      @if (s.load) { <span class="hint">load {{ s.load[0] }}</span> }
+    </div>
+    <div class="tile">
+      <span class="label">Memory</span>
+      <span class="value">{{ pct(s.mem_used_mb, s.mem_total_mb) }}<small>%</small></span>
+      <div class="bar"><i [style.width.%]="pct(s.mem_used_mb, s.mem_total_mb)"></i></div>
+      <span class="hint">{{ s.mem_used_mb }} of {{ s.mem_total_mb }} MB</span>
+    </div>
+    <div class="tile">
+      <span class="label">Disk</span>
+      <span class="value">{{ pct(s.disk_used_gb, s.disk_total_gb) }}<small>%</small></span>
+      <div class="bar"><i [style.width.%]="pct(s.disk_used_gb, s.disk_total_gb)"></i></div>
+      <span class="hint">{{ s.disk_used_gb }} of {{ s.disk_total_gb }} GB</span>
+    </div>
+    <div class="tile">
+      <span class="label">Uptime</span>
+      <span class="value small">{{ uptime(s.uptime_s) }}</span>
+      <span class="hint">{{ runs().length }} runs · {{ active() }} active</span>
+    </div>
+    <div class="tile">
+      <span class="label">Services</span>
+      <ul class="services">
+        @for (name of serviceNames(s); track name) {
+          <li [class.up]="s.services[name] === 'active'" [class.down]="s.services[name] !== 'active'">
+            <span class="dot"></span>{{ name }} <em>{{ s.services[name] }}</em>
+          </li>
+        }
+      </ul>
+    </div>
+  </section>
+
+  @if (!s.db_found) {
+    <p class="notice">ForensiBot's database was not found on the Pi, so there are no runs to show yet.</p>
+  }
+}
+
+<main class="grid">
+  <section class="panel runs">
+    <h2>Runs</h2>
+    @if (!loaded()) {
+      <p class="empty">Loading…</p>
+    } @else if (runs().length === 0) {
+      <p class="empty">No runs yet. They appear here as soon as someone starts one.</p>
+    }
+    <ul>
+      @for (r of runs(); track r.run_id) {
+        <li>
+          <button type="button" [class.sel]="selected()?.run_id === r.run_id" (click)="select(r)">
+            <span class="case">{{ r.case_id }}</span>
+            <span class="badge" [attr.data-status]="r.status">{{ statusLabel(r.status) }}</span>
+            <span class="when">{{ r.updated_at * 1000 | date: 'd MMM HH:mm:ss' }} · {{ r.files.length }} files</span>
+          </button>
+        </li>
+      }
+    </ul>
+  </section>
+
+  <section class="panel detail">
+    @if (selected(); as r) {
+      <div class="detail-head">
+        <h2>{{ r.case_id }}</h2>
+        <span class="badge" [attr.data-status]="r.status">{{ statusLabel(r.status) }}</span>
+      </div>
+      <p class="meta">
+        {{ r.run_id }} · started {{ r.created_at * 1000 | date: 'd MMM HH:mm:ss' }}
+        @if (r.model) { · {{ r.model }} }
+        @if (r.model_calls) { · {{ r.model_calls }} model calls }
+        @if (r.usage; as u) { · {{ (u.input_tokens ?? 0) + (u.cache_read ?? 0) + (u.cache_write ?? 0) | number }} in / {{ u.output_tokens ?? 0 | number }} out tokens }
+      </p>
+      @if (r.awaiting_approval) {
+        <p class="notice">Report v{{ r.report_version }} is waiting for a human to approve or reject it.</p>
+      }
+      @if (r.error) { <p class="notice bad">{{ r.error }}</p> }
+      @if (r.goal) { <p class="goal"><strong>Goal:</strong> {{ r.goal }}</p> }
+
+      @if (r.files.length) {
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>File</th><th>Outcome</th><th class="num">Score</th><th>Queue</th></tr>
+            </thead>
+            <tbody>
+              @for (f of r.files; track f.id) {
+                <tr>
+                  <td><span class="fid">{{ f.id }}</span> {{ f.name }}</td>
+                  <td>{{ f.disposition ? statusLabel(f.disposition) : 'pending' }}</td>
+                  <td class="num">{{ f.score ?? '' }}</td>
+                  <td>@if (f.queue) { <span class="queue" [attr.data-queue]="f.queue">{{ queueLabel(f.queue) }}</span> }</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+      @if (r.summary) { <p class="summary">{{ r.summary }}</p> }
+    } @else {
+      <p class="empty">{{ loaded() ? 'Select a run to see its files.' : 'Loading…' }}</p>
+    }
+  </section>
+
+  <section class="panel feed">
+    <div class="feed-head">
+      <h2>Live audit log</h2>
+      <label><input type="checkbox" [checked]="onlySelected()" (change)="toggleOnlySelected()" /> Selected run only</label>
+    </div>
+    @if (feed().length === 0) { <p class="empty">{{ loaded() ? 'Nothing logged yet.' : 'Loading…' }}</p> }
+    <ol>
+      @for (a of feed(); track a.id) {
+        <li [class.denied]="isDenied(a)">
+          <time>{{ a.ts * 1000 | date: 'HH:mm:ss' }}</time>
+          <span class="actor" [attr.data-actor]="a.actor">{{ a.actor }}</span>
+          <span class="event">{{ a.event }}@if (a.file_id) { <b>{{ a.file_id }}</b> }</span>
+          <span class="msg">@if (a.reason) { <b>[{{ a.reason }}]</b> }{{ a.message }}</span>
+        </li>
+      }
+    </ol>
+  </section>
+</main>
