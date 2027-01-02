@@ -1,11 +1,13 @@
-"""Runs on the Pi: copies ForensiBot's runs, audit log and the Pi's health into Postgres,
-so the dashboard can be watched from any machine. Reads ForensiBot's SQLite read-only.
+"""Runs on the Pi: copies ForensiBot's runs, audit log, the Pi's health and its attached hardware into
+Postgres, so the dashboard can be watched from any machine. Reads ForensiBot's SQLite read-only.
+It also starts the live camera feed (camera.py), which runs beside it and cannot stop it.
 
   python publisher.py          # needs MONITOR_PG_URL (environment or .env next to this file)
 """
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import time
 
@@ -16,6 +18,7 @@ import monitor as m
 
 SYSTEM_EVERY = 5.0   # seconds between health updates
 LOOP_EVERY = 2.0     # seconds between checks for new runs / audit rows
+HARDWARE_EVERY = 30.0  # seconds between looks at what is attached to the Pi
 AUDIT_COLS = "id, run_id, ts, actor, event, file_id, reason, message"
 
 
@@ -24,6 +27,25 @@ def push_system(c: psycopg.Connection) -> None:
     c.execute("INSERT INTO monitor_system (hostname, updated_at, data) VALUES (%s, now(), %s) "
               "ON CONFLICT (hostname) DO UPDATE SET updated_at = now(), data = EXCLUDED.data",
               (s["hostname"], Jsonb(s)))
+
+
+def push_hardware(c: psycopg.Connection, last):
+    """Sends the list of attached hardware when it has changed; returns the list now stored.
+
+    The list is an extra: nothing here may raise, so a fault in it cannot stop the other reports.
+    (If the connection itself has gone, the next health report notices and reconnects.)
+    """
+    try:
+        import hardware
+        found = hardware.inventory()
+        if found != last:
+            c.execute("INSERT INTO monitor_hardware (hostname, updated_at, data) VALUES (%s, now(), %s) "
+                      "ON CONFLICT (hostname) DO UPDATE SET updated_at = now(), data = EXCLUDED.data",
+                      (socket.gethostname(), Jsonb(found)))
+        return found
+    except Exception as exc:
+        print("publisher: the hardware list was skipped: %s" % (str(exc).strip().splitlines() or [type(exc).__name__])[0], flush=True)
+        return last
 
 
 def push_runs(c: psycopg.Connection) -> None:
@@ -70,6 +92,7 @@ def session() -> None:
         last_id = c.execute("SELECT COALESCE(MAX(id), 0) FROM monitor_audit").fetchone()[0]
         last_alert = c.execute("SELECT COALESCE(MAX(id), 0) FROM monitor_alerts").fetchone()[0]
         sig, next_system = None, 0.0
+        hardware, next_hardware = None, 0.0
         print("publisher: connected, audit synced up to id %d" % last_id, flush=True)
         while True:
             if m.local_audit_max() < last_id:
@@ -89,12 +112,25 @@ def session() -> None:
             if time.time() >= next_system:
                 push_system(c)
                 next_system = time.time() + SYSTEM_EVERY
+            if time.time() >= next_hardware:
+                hardware = push_hardware(c, hardware)
+                next_hardware = time.time() + HARDWARE_EVERY
             time.sleep(LOOP_EVERY)
+
+
+def start_camera() -> None:
+    """The live camera feed is an extra: whatever goes wrong in it, the reports above carry on."""
+    try:
+        import camera
+        camera.start_publisher()
+    except Exception as exc:
+        print("publisher: the camera feed was not started: %s" % exc, flush=True)
 
 
 def main() -> None:
     if not m.PG_URL:
         sys.exit("publisher: MONITOR_PG_URL is not set")
+    start_camera()
     delay = 2
     while True:
         try:

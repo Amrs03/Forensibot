@@ -4,6 +4,8 @@ Serves the Angular dashboard and one Server-Sent-Events stream with:
   - system health of the Pi (temperature, CPU, memory, disk, services, addresses)
   - the list of runs
   - audit rows as they are written
+  - the hardware attached to the Pi (hardware.py)
+The live camera feed has its own routes and database connections (camera.py).
 
 Two data sources:
   local     read the Pi directly (ForensiBot's SQLite database, opened read-only, and /proc). Only works on the Pi.
@@ -11,6 +13,9 @@ Two data sources:
 The source is "postgres" when MONITOR_PG_URL is set (in the environment or in .env next to this file).
 
 It never writes to ForensiBot's database and never talks to the model.
+
+updater.py and publisher.py import this file, so it must always load: a fault here stops the Pi from
+updating itself. camera.py and hardware.py are extras and are only loaded inside try/except.
 
   python monitor.py     # env: MONITOR_PG_URL, MONITOR_SOURCE, MONITOR_DB, MONITOR_STATIC, MONITOR_HOST, MONITOR_PORT
 """
@@ -306,6 +311,8 @@ CREATE TABLE IF NOT EXISTS monitor_audit (
   file_id TEXT, reason TEXT, message TEXT);
 CREATE TABLE IF NOT EXISTS monitor_alerts (
   id BIGINT PRIMARY KEY, ts DOUBLE PRECISION, level TEXT, kind TEXT, title TEXT, message TEXT);
+CREATE TABLE IF NOT EXISTS monitor_hardware (
+  hostname TEXT PRIMARY KEY, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), data JSONB NOT NULL);
 """
 _AUDIT_COLS = "id, run_id, ts, actor, event, file_id, reason, message"
 _pg_conn = None
@@ -374,6 +381,16 @@ def pg_system() -> Optional[Dict[str, Any]]:
     return rows[0][0] if rows else None
 
 
+def pg_hardware() -> Optional[Dict[str, Any]]:
+    rows = pg_query("SELECT data FROM monitor_hardware ORDER BY updated_at DESC LIMIT 1")
+    return rows[0][0] if rows else None
+
+
+def local_hardware() -> Dict[str, Any]:
+    import hardware  # an extra: loaded here so that a fault in it cannot stop this file from loading
+    return hardware.inventory()
+
+
 # ---------- source switch ----------
 
 def _safe(fn, default, *args):
@@ -424,6 +441,10 @@ def alerts_max_id() -> int:
     return _safe(pg_alerts_max if SOURCE == "postgres" else local_alerts_max, 1 << 62)
 
 
+def read_hardware() -> Optional[Dict[str, Any]]:
+    return _safe(pg_hardware if SOURCE == "postgres" else local_hardware, None)
+
+
 def read_system() -> Optional[Dict[str, Any]]:
     s = _safe(pg_system if SOURCE == "postgres" else local_system, None)
     if s is not None:
@@ -442,7 +463,8 @@ def _sse(event: str, data: Any) -> str:
 
 @app.get("/api/snapshot")
 def snapshot():
-    return {"system": read_system(), "runs": read_runs(), "audit": read_audit(-1), "alerts": read_alerts(-1)}
+    return {"system": read_system(), "runs": read_runs(), "audit": read_audit(-1), "alerts": read_alerts(-1),
+            "hardware": read_hardware()}
 
 
 @app.get("/api/stream")
@@ -461,6 +483,8 @@ async def stream(request: Request):
         alerts = await call(read_alerts, -1)
         last_alert = alerts[-1]["id"] if alerts else 0
         yield _sse("alerts", {"reset": True, "rows": alerts})
+        hardware = await call(read_hardware)
+        yield _sse("hardware", hardware)
         tick = 0
         while True:
             await asyncio.sleep(POLL_SECONDS)
@@ -488,6 +512,11 @@ async def stream(request: Request):
                     yield _sse("audit", {"reset": True, "rows": backlog})
                 sig = new_sig
                 yield _sse("runs", await call(read_runs))
+            if tick % 30 == 0:  # something may have been plugged in or pulled out
+                fresh = await call(read_hardware)
+                if fresh != hardware:
+                    hardware = fresh
+                    yield _sse("hardware", hardware)
             if tick % 2 == 0 or SOURCE == "postgres":
                 system = await call(read_system)
                 if system:
@@ -497,6 +526,15 @@ async def stream(request: Request):
 
     return StreamingResponse(gen(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+# ---------- live camera feed (an extra: the dashboard must start without it) ----------
+
+try:
+    import camera
+    app.include_router(camera.router)
+except Exception as exc:
+    print("monitor: the camera feed is not available: %s" % exc, flush=True)
 
 
 if STATIC.is_dir():

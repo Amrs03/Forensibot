@@ -129,7 +129,7 @@ tests/                 pytest suite; fake_model.py is test-only and never import
 docs/                  evaluation output, video shot list
 scripts/               builds DESCRIPTION.pdf from DESCRIPTION.md
 extras/concept_video/  AI-generated concept clips (illustration only, not the screen recording)
-extras/monitor/        optional read-only live dashboard for a Raspberry Pi install (Angular page + small server); not part of the assessed package
+extras/monitor/        optional live dashboard for a Raspberry Pi install (Angular page + small server; read-only apart from switching the Pi's camera feed on); not part of the assessed package
 out/                   created when you run it: queues, reports, outbox, audit database
 
 TODO.md, CLAUDE.md     the team's own working notes; not part of the assessment
