@@ -118,3 +118,13 @@ button.link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2p
 .toast button:focus-visible { outline: 2px solid var(--accent); }
 @keyframes toast-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+
+.extras { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 12px; align-items: start; margin-bottom: 12px; }
+.view { position: relative; max-width: 720px; background: #000; border-radius: 8px; overflow: hidden; margin: 10px 0 8px; }
+.view img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.view p { position: absolute; inset: 0; margin: 0; padding: 16px; display: grid; place-items: center; text-align: center; font-size: 0.9rem; color: #e6ebf1; background: rgb(0 0 0 / 0.55); }
+.view p.bad { color: #ffb4ad; }
+.hardware h2 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.hardware dl { margin: 0 0 10px; font-size: 0.86rem; }
+.hardware dt { font-weight: 600; margin-top: 8px; }
+.hardware dd { margin: 2px 0 0 14px; color: var(--muted); overflow-wrap: anywhere; }

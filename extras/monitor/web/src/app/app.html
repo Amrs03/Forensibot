@@ -111,6 +111,58 @@
   }
 </div>
 
+@if (camera() || hardware()) {
+  <div class="extras">
+    @if (camera(); as c) {
+      <section class="panel camera" aria-label="Camera">
+        <div class="feed-head">
+          <h2>Camera</h2>
+          @if (c.enabled) {
+            <button type="button" class="link" (click)="cameraOn() ? stopCamera() : startCamera()">{{ cameraOn() ? 'Stop camera' : 'Start camera' }}</button>
+          }
+        </div>
+        @if (!c.enabled) {
+          <p class="empty">
+            @if (c.reason === 'lan') {
+              The camera feed is shown only when this page is opened on the machine itself, as http://localhost.
+            } @else {
+              The camera feed needs the cloud database, which this dashboard is not using.
+            }
+          </p>
+        } @else if (!cameraOn()) {
+          <p class="empty">{{ cameraNote() || cameraOffText }}</p>
+        } @else {
+          <div class="view" [style.aspect-ratio]="cameraRatio(c)">
+            @if (cameraSrc(); as src) {
+              <img [src]="src" alt="Live picture from the Pi's camera" (error)="onCameraError()" />
+            }
+            @if (c.state !== 'live') {
+              <p [class.bad]="c.state === 'error' || c.state === 'unavailable'">{{ c.message || 'Connecting…' }}</p>
+            }
+          </div>
+          @if (c.state === 'live') { <p class="hint">{{ cameraLine(c) }}</p> }
+        }
+      </section>
+    }
+    @if (hardware(); as h) {
+      <section class="panel hardware" aria-label="Hardware attached to the Pi">
+        <h2>Attached to the Pi @if (h.model) { <span>· {{ h.model }}</span> }</h2>
+        <dl>
+          @for (g of h.groups; track g.title) {
+            <dt>{{ g.title }}</dt>
+            @for (item of g.items; track $index) {
+              <dd>{{ item }}</dd>
+            } @empty {
+              <dd>none found</dd>
+            }
+          }
+        </dl>
+        <p class="hint">Only what is attached to the Pi itself. Motors and sensors wired to the ESP32 or another board are not visible from here.</p>
+      </section>
+    }
+  </div>
+}
+
 <main class="grid">
   <section class="panel runs">
     <h2>Runs</h2>

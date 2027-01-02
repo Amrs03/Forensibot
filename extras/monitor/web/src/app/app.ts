@@ -70,8 +70,28 @@ interface Alert {
   message: string;
 }
 
+interface Hardware {
+  model: string;
+  groups: { title: string; items: string[] }[];
+}
+
+/** Answer of api/camera/status. Everything after `reason` is only present when the feed is allowed here. */
+interface CameraStatus {
+  enabled: boolean;
+  reason?: string;
+  state?: 'off' | 'waiting' | 'starting' | 'live' | 'error' | 'unavailable';
+  message?: string | null;
+  width?: number | null;
+  height?: number | null;
+  picture_age?: number | null;
+  fps?: number | null;
+  kb_s?: number | null;
+}
+
 const MAX_AUDIT = 1000;
 const TOAST_MS = 15000;
+const CAMERA_LIMIT_MS = 30 * 60 * 1000; // the feed stops by itself after this long
+const CAMERA_HIDDEN_MS = 20 * 1000; // and pauses once the tab has been hidden this long
 
 @Component({
   selector: 'app-root',
@@ -95,6 +115,16 @@ export class App implements OnInit, OnDestroy {
   protected readonly notifyState = signal<NotificationPermission | 'unsupported'>(
     typeof Notification !== 'undefined' && window.isSecureContext ? Notification.permission : 'unsupported',
   );
+  protected readonly hardware = signal<Hardware | null>(null);
+  /** null until the server has answered; it stays null with a server that has no camera feed. */
+  protected readonly camera = signal<CameraStatus | null>(null);
+  protected readonly cameraOn = signal(false);
+  /** Address of the picture stream; null while the feed is off or paused. */
+  protected readonly cameraSrc = signal<string | null>(null);
+  protected readonly cameraNote = signal('');
+  protected readonly cameraOffText =
+    "Off. Starting it switches on the Pi's camera and sends about two pictures a second through the cloud database. " +
+    'It stops by itself after 30 minutes.';
 
   /** Newest first; three unless expanded. */
   protected readonly alertList = computed(() => {
@@ -138,15 +168,23 @@ export class App implements OnInit, OnDestroy {
 
   private source?: EventSource;
   private clock?: ReturnType<typeof setInterval>;
+  private cameraPoll?: ReturnType<typeof setInterval>;
+  private cameraLimit?: ReturnType<typeof setTimeout>;
+  private cameraHidden?: ReturnType<typeof setTimeout>;
+  private cameraOffPolls = 0;
 
   ngOnInit(): void {
     this.connect();
     this.clock = setInterval(() => this.now.set(Date.now()), 1000);
+    void this.loadCamera();
+    document.addEventListener('visibilitychange', this.onVisibility);
   }
 
   ngOnDestroy(): void {
     this.source?.close();
     clearInterval(this.clock);
+    this.stopCameraTimers();
+    document.removeEventListener('visibilitychange', this.onVisibility);
   }
 
   private connect(): void {
@@ -174,6 +212,100 @@ export class App implements OnInit, OnDestroy {
       this.audit.update((cur) => (msg.reset ? msg.rows : [...cur, ...msg.rows]).slice(-MAX_AUDIT));
       this.touch();
     });
+    es.addEventListener('hardware', (e) => {
+      this.hardware.set(JSON.parse((e as MessageEvent).data));
+      this.touch();
+    });
+  }
+
+  // ---------- camera ----------
+
+  private async loadCamera(): Promise<void> {
+    try {
+      const r = await fetch('api/camera/status');
+      if (r.ok) this.camera.set(await r.json());
+    } catch {
+      // a server without the camera feed, or one that is restarting: no camera panel
+    }
+  }
+
+  protected startCamera(): void {
+    this.stopCameraTimers();
+    this.cameraOn.set(true);
+    this.cameraNote.set('');
+    this.openFeed();
+    this.cameraPoll = setInterval(() => void this.pollCamera(), 1000);
+    this.cameraLimit = setTimeout(
+      () => this.stopCamera('Stopped after 30 minutes to save data. Start it again to keep watching.'),
+      CAMERA_LIMIT_MS,
+    );
+  }
+
+  protected stopCamera(note = ''): void {
+    this.stopCameraTimers();
+    this.cameraOn.set(false);
+    this.cameraSrc.set(null);
+    this.cameraNote.set(note);
+    void this.loadCamera();
+  }
+
+  private stopCameraTimers(): void {
+    clearInterval(this.cameraPoll);
+    clearTimeout(this.cameraLimit);
+    clearTimeout(this.cameraHidden);
+  }
+
+  /** Opening the stream is what tells the server, and through it the Pi, that someone is watching. */
+  private openFeed(): void {
+    this.cameraOffPolls = 0;
+    this.cameraSrc.set(`api/camera/stream?n=${Date.now()}`);
+  }
+
+  private async pollCamera(): Promise<void> {
+    try {
+      const r = await fetch('api/camera/status');
+      if (!r.ok || !this.cameraOn()) return;
+      const c: CameraStatus = await r.json();
+      if (!c.enabled) {
+        this.stopCamera();
+        return;
+      }
+      this.camera.set(c);
+      if (c.state !== 'off') this.cameraOffPolls = 0;
+      // the server says nobody is watching although this page is: the stream dropped, so open it again
+      else if (this.cameraSrc() !== null && ++this.cameraOffPolls >= 3) this.openFeed();
+    } catch {
+      // the dashboard server is restarting; the next poll tries again
+    }
+  }
+
+  protected onCameraError(): void {
+    if (!this.cameraOn() || this.cameraSrc() === null) return;
+    this.cameraSrc.set(null);
+    setTimeout(() => {
+      if (this.cameraOn() && !document.hidden && this.cameraSrc() === null) this.openFeed();
+    }, 2000);
+  }
+
+  /** A hidden tab stops watching after a while, so the Pi's camera and the data stop too. */
+  private readonly onVisibility = (): void => {
+    clearTimeout(this.cameraHidden);
+    if (!this.cameraOn()) return;
+    if (document.hidden) this.cameraHidden = setTimeout(() => this.cameraSrc.set(null), CAMERA_HIDDEN_MS);
+    else if (this.cameraSrc() === null) this.openFeed();
+  };
+
+  protected cameraRatio(c: CameraStatus): string {
+    return c.width && c.height ? `${c.width} / ${c.height}` : '16 / 9';
+  }
+
+  protected cameraLine(c: CameraStatus): string {
+    const parts = ['Live'];
+    if (c.width && c.height) parts.push(`${c.width} × ${c.height}`);
+    if (c.fps) parts.push(`${c.fps} pictures a second`);
+    if (c.kb_s) parts.push(`${c.kb_s} KB a second`);
+    if (c.picture_age != null) parts.push(`${c.picture_age} s behind`);
+    return parts.join(' · ');
   }
 
   private onAlerts(msg: { reset: boolean; rows: Alert[] }): void {
